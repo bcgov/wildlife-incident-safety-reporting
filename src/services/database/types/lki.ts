@@ -11,12 +11,8 @@ export interface LkiUpsertRow {
   objectid: number | null
 }
 
-// Mirrors the temp tables upsertLkiSegments creates.
+// Mirrors the temp table upsertLkiSegments creates.
 export interface LkiBeforeRow {
   chris_lki_segment_id: number
-  geom: string
-}
-
-export interface LkiChangedRow {
   geom: string
 }
