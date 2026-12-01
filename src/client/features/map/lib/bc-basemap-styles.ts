@@ -134,7 +134,7 @@ function buildHybridStyle(bcStyle: StyleSpecification): StyleSpecification {
   }
   const overlayLayers = base.layers.filter((l) => {
     if (l.type === 'symbol') return true
-    if (l.type === 'background') return false
+    if (l.type === 'background' || l.type === 'fill') return false
     return (
       l.id.startsWith('TRANSPORTATION/') ||
       l.id.startsWith('POLITICAL/') ||
