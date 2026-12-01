@@ -101,6 +101,7 @@ crunchy: # base values are sized for PR/dev/test; prod deploys use values-prod.y
         max_slot_wal_keep_size: 128MB # default is -1, allowing unlimited wal growth when replicas fall behind
         work_mem: 2MB # a work_mem value of 2 MB
         log_min_duration_statement: 1000ms # log queries taking more than 1 second to respond.
+        shared_preload_libraries: pg_stat_statements # the operator loads pgaudit ahead of this
         effective_io_concurrency: 20 #If the underlying disk can handle multiple simultaneous requests, then you should increase the effective_io_concurrency value and test what value provides the best application performance. All BCGov clusters have SSD.
 
   proxy:

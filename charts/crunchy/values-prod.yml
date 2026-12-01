@@ -42,7 +42,7 @@ crunchy:
 
     requests:
       cpu: 100m
-      memory: 256Mi
+      memory: 384Mi
     replicaCertCopy:
       requests:
         cpu: 1m
@@ -101,11 +101,12 @@ crunchy:
       parameters:
         shared_buffers: 64MB # default is 128MB; a good tuned default for shared_buffers is 25% of the memory allocated to the pod
         wal_buffers: "64kB" # this can be set to -1 to automatically set as 1/32 of shared_buffers or 64kB, whichever is larger
-        min_wal_size: 32MB
-        max_wal_size: 64MB # default is 1GB
+        min_wal_size: 64MB
+        max_wal_size: 256MB # default is 1GB; sized with wal_keep_size to stay under half of the 1Gi WAL volume
         max_slot_wal_keep_size: 128MB # default is -1, allowing unlimited wal growth when replicas fall behind
         work_mem: 2MB # a work_mem value of 2 MB
         log_min_duration_statement: 1000ms # log queries taking more than 1 second to respond.
+        shared_preload_libraries: pg_stat_statements # the operator loads pgaudit ahead of this
         effective_io_concurrency: 20 #If the underlying disk can handle multiple simultaneous requests, then you should increase the effective_io_concurrency value and test what value provides the best application performance. All BCGov clusters have SSD.
 
   proxy:
