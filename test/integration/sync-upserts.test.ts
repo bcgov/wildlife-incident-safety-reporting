@@ -243,5 +243,38 @@ describe('Sync Upserts', () => {
 
       expect((await readIncident(nearC)).lki_segment_id).toBe(SEG_C)
     })
+
+    it('keeps assignments when every segment shifts by a hair', async () => {
+      await seedSegments()
+      const nearA = await seedIncident(NEAR_A)
+      const nearB = await seedIncident(NEAR_B)
+      const far = await seedIncident(FAR_ONE)
+
+      const result = await app.db.upsertLkiSegments([
+        segment(SEG_A, -123.35 + 0.0000001),
+        segment(SEG_B, -123.34 + 0.0000001),
+      ])
+
+      expect(result.upserted).toBe(2)
+      expect((await readIncident(nearA)).lki_segment_id).toBe(SEG_A)
+      expect((await readIncident(nearB)).lki_segment_id).toBe(SEG_B)
+      expect((await readIncident(far)).lki_segment_id).toBeNull()
+    })
+
+    it('reassigns every incident when all segments move', async () => {
+      await seedSegments()
+      const nearA = await seedIncident(NEAR_A)
+      const nearB = await seedIncident(NEAR_B)
+      const nearC = await seedIncident(NEAR_C)
+
+      await app.db.upsertLkiSegments([
+        segment(SEG_A, -123.3),
+        segment(SEG_B, -123.35),
+      ])
+
+      expect((await readIncident(nearA)).lki_segment_id).toBe(SEG_B)
+      expect((await readIncident(nearB)).lki_segment_id).toBeNull()
+      expect((await readIncident(nearC)).lki_segment_id).toBe(SEG_A)
+    })
   })
 })

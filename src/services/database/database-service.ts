@@ -21,7 +21,7 @@ import { applyFilters, type ResolvedRouteLine } from './filters.js'
 import { toIncident } from './mappers/incidents.js'
 import type { DB } from './types/database.js'
 import type { HmcrIncomingRow, HmcrUpsertRow } from './types/hmcr.js'
-import type { LkiBeforeRow, LkiChangedRow, LkiUpsertRow } from './types/lki.js'
+import type { LkiBeforeRow, LkiUpsertRow } from './types/lki.js'
 
 export class DatabaseService {
   private readonly log: FastifyBaseLogger
@@ -490,11 +490,11 @@ export class DatabaseService {
         this.kysely.transaction().execute(async (transaction) => {
           const trx = transaction.withTables<{
             lki_before: LkiBeforeRow
-            lki_changed: LkiChangedRow
           }>()
 
           // SET LOCAL skips the reassign trigger; DISABLE TRIGGER needs table ownership the app role lacks
           await sql`SET LOCAL wisr.skip_lki_reassign = 'on'`.execute(trx)
+          await sql`SET LOCAL statement_timeout = '5min'`.execute(trx)
 
           // The changed set is diffed against this snapshot, so it has to be taken before the upsert.
           await trx.schema
@@ -627,96 +627,51 @@ export class DatabaseService {
           const deleted = Number(deleteResult[0].numDeletedRows)
           const upserted = inserted + updated
 
-          await trx.schema
-            .createTable('lki_changed')
-            .temporary()
-            .onCommit('drop')
-            .as(
-              trx
-                .selectFrom('lki_before as b')
-                .leftJoin(
-                  'lki_segments as s',
-                  's.chris_lki_segment_id',
-                  'b.chris_lki_segment_id',
-                )
-                .select('b.geom')
-                .where((eb) =>
-                  eb.or([
-                    eb('s.chris_lki_segment_id', 'is', null),
-                    eb('s.geom', 'is distinct from', eb.ref('b.geom')),
-                  ]),
-                )
-                .unionAll(
-                  trx
-                    .selectFrom('lki_segments as s')
-                    .leftJoin(
-                      'lki_before as b',
-                      'b.chris_lki_segment_id',
-                      's.chris_lki_segment_id',
-                    )
-                    .select('s.geom')
-                    .where((eb) =>
-                      eb.or([
-                        eb('b.chris_lki_segment_id', 'is', null),
-                        eb('b.geom', 'is distinct from', eb.ref('s.geom')),
-                      ]),
-                    ),
-                ),
-            )
-            .execute()
-
           const changedResult = await trx
-            .selectFrom('lki_changed')
+            .selectFrom('lki_before as b')
+            .fullJoin(
+              'lki_segments as s',
+              's.chris_lki_segment_id',
+              'b.chris_lki_segment_id',
+            )
             .select((eb) =>
               eb.cast<number>(eb.fn.countAll(), 'integer').as('count'),
+            )
+            .where((eb) =>
+              eb.or([
+                eb('s.chris_lki_segment_id', 'is', null),
+                eb('b.chris_lki_segment_id', 'is', null),
+                eb('s.geom', 'is distinct from', eb.ref('b.geom')),
+              ]),
             )
             .executeTakeFirstOrThrow()
           const changedSegments = changedResult.count
 
-          // An assignment can only move if a segment inside the incident's 200 m radius appeared, moved, or vanished.
           if (changedSegments > 0) {
             this.log.debug(
               { changedSegments },
               'reassigning incidents to LKI segments',
             )
-            // MATERIALIZED fences the candidate set below the LATERAL, otherwise the planner runs the KNN for every incident.
             await trx
-              .with(
-                (cte) => cte('candidates').materialized(),
-                (db) =>
-                  db
-                    .selectFrom('incidents as wi2')
-                    .select(['wi2.id', 'wi2.geom'])
-                    .where('wi2.geom', 'is not', null)
-                    .where((eb) =>
-                      eb.exists(
-                        eb
-                          .selectFrom('lki_changed as c')
-                          .select(sql.lit(1).as('one'))
-                          .where(
-                            sql<boolean>`ST_DWithin(geography(wi2.geom), geography(c.geom), 200)`,
-                          ),
-                      ),
-                    ),
-              )
               .updateTable('incidents as wi')
               .from((eb) =>
                 eb
-                  .selectFrom('candidates as cd')
+                  .selectFrom('incidents as wi2')
                   .crossJoinLateral((lateral) =>
                     lateral
                       .selectFrom('lki_segments')
                       .select(['chris_lki_segment_id', 'geom'])
-                      .orderBy(sql`geom <-> cd.geom`)
+                      .orderBy(sql`geom <-> wi2.geom`)
                       .limit(1)
                       .as('nearest'),
                   )
                   .select([
-                    'cd.id',
+                    'wi2.id',
                     'nearest.chris_lki_segment_id as nearest_id',
                   ])
+                  .where('wi2.geom', 'is not', null)
                   .where(
-                    sql<boolean>`ST_DWithin(geography(nearest.geom), geography(cd.geom), 200)`,
+                    sql<boolean>`ST_DWithin(geography(nearest.geom), geography(wi2.geom), 200)`,
                   )
                   .as('sub'),
               )
@@ -734,16 +689,6 @@ export class DatabaseService {
               .set({ lki_segment_id: null })
               .where('geom', 'is not', null)
               .where('lki_segment_id', 'is not', null)
-              .where((eb) =>
-                eb.exists(
-                  eb
-                    .selectFrom('lki_changed as c')
-                    .select(sql.lit(1).as('one'))
-                    .where(
-                      sql<boolean>`ST_DWithin(geography(incidents.geom), geography(c.geom), 200)`,
-                    ),
-                ),
-              )
               .where((eb) =>
                 eb.not(
                   eb.exists(
