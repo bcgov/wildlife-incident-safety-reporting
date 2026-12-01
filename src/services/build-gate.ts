@@ -8,6 +8,7 @@ export type Acquired =
 
 interface Waiter {
   key: string | undefined
+  canSupersede: () => boolean
   resolve: (acquired: Acquired) => void
 }
 
@@ -20,23 +21,30 @@ export class BuildGate {
     private readonly maxQueued = MAX_QUEUED_BUILDS,
   ) {}
 
-  acquire(key?: string): Promise<Acquired> {
+  acquire(
+    key?: string,
+    canSupersede: () => boolean = () => true,
+  ): Promise<Acquired> {
     if (this.active < this.maxConcurrent) {
       this.active++
       return Promise.resolve({ ok: true, release: this.releaser() })
     }
     if (key !== undefined) {
-      const superseded = this.waiting.filter((waiter) => waiter.key === key)
-      this.waiting = this.waiting.filter((waiter) => waiter.key !== key)
-      for (const waiter of superseded) {
-        waiter.resolve({ ok: false, reason: 'superseded' })
+      const kept: Waiter[] = []
+      for (const waiter of this.waiting) {
+        if (waiter.key === key && waiter.canSupersede()) {
+          waiter.resolve({ ok: false, reason: 'superseded' })
+        } else {
+          kept.push(waiter)
+        }
       }
+      this.waiting = kept
     }
     if (this.waiting.length >= this.maxQueued) {
       return Promise.resolve({ ok: false, reason: 'full' })
     }
     return new Promise((resolve) => {
-      this.waiting.push({ key, resolve })
+      this.waiting.push({ key, canSupersede, resolve })
     })
   }
 

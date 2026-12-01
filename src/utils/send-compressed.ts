@@ -5,6 +5,14 @@ const SLOW_BUILD_MS = 2000
 const CLIENT_GONE = 'Client disconnected before the response was built'
 const SUPERSEDED = 'Superseded by a newer request'
 
+type RefusalReason = 'full' | 'superseded' | 'abandoned'
+
+class BuildRefused extends Error {
+  constructor(readonly reason: RefusalReason) {
+    super(`response build refused: ${reason}`)
+  }
+}
+
 export function negotiateEncoding(
   header: string | string[] | undefined,
 ): Encoding | undefined {
@@ -48,63 +56,97 @@ export async function sendCached<T>(
 
   const cacheKey = fastify.responseCache.keyFor(generation, baseKey)
 
-  if (encoding) {
-    const cached = fastify.responseCache.get(cacheKey, encoding)
-    if (cached) {
-      return sendCompressed(reply, cached, encoding)
+  try {
+    if (!encoding) {
+      return await buildInSlot(
+        fastify,
+        request,
+        cacheKey,
+        () => false,
+        produce,
+        async (body) => ({ value: body, bytes: 0 }),
+      )
     }
-  }
 
-  return buildGated(fastify, request, reply, cacheKey, encoding, produce)
+    const buffers = await fastify.responseCache.fetch(cacheKey, (state) =>
+      buildInSlot(
+        fastify,
+        request,
+        cacheKey,
+        state.isShared,
+        produce,
+        async (body) => {
+          const json = JSON.stringify(body)
+          const value = await fastify.responseCache.compress(json)
+          return { value, bytes: json.length }
+        },
+      ),
+    )
+    if (request.raw.destroyed) {
+      return reply.serviceUnavailable(CLIENT_GONE)
+    }
+    return sendCompressed(reply, buffers[encoding], encoding)
+  } catch (err) {
+    if (err instanceof BuildRefused) {
+      return refuse(fastify, reply, cacheKey, err.reason)
+    }
+    throw err
+  }
 }
 
-async function buildGated<T>(
+function refuse(
   fastify: FastifyInstance,
-  request: FastifyRequest,
   reply: FastifyReply,
   cacheKey: string,
-  encoding: Encoding | undefined,
+  reason: RefusalReason,
+): FastifyReply {
+  switch (reason) {
+    case 'superseded':
+      return reply.serviceUnavailable(SUPERSEDED)
+    case 'abandoned':
+      return reply.serviceUnavailable(CLIENT_GONE)
+    case 'full':
+      fastify.log.warn({ cacheKey }, 'response build queue full')
+      reply.header('retry-after', '2')
+      return reply.serviceUnavailable('Server busy, retry shortly')
+  }
+}
+
+async function buildInSlot<T, R>(
+  fastify: FastifyInstance,
+  request: FastifyRequest,
+  cacheKey: string,
+  isShared: () => boolean,
   produce: () => Promise<T>,
-): Promise<T | FastifyReply> {
+  finish: (body: T) => Promise<{ value: R; bytes: number }>,
+): Promise<R> {
   const acquired = await fastify.buildGate.acquire(
     `${request.user?.sub ?? request.ip}:${request.routeOptions.url}`,
+    () => !isShared(),
   )
   if (!acquired.ok) {
-    if (acquired.reason === 'superseded') {
-      return reply.serviceUnavailable(SUPERSEDED)
-    }
-    fastify.log.warn({ cacheKey }, 'response build queue full')
-    reply.header('retry-after', '2')
-    return reply.serviceUnavailable('Server busy, retry shortly')
+    throw new BuildRefused(acquired.reason)
   }
   const { release } = acquired
 
   const started = performance.now()
-  const logIfSlow = (bytes: number) => {
+  const abandoned = () => request.raw.destroyed && !isShared()
+
+  try {
+    if (abandoned()) {
+      throw new BuildRefused('abandoned')
+    }
+    const body = await produce()
+    if (abandoned()) {
+      throw new BuildRefused('abandoned')
+    }
+
+    const { value, bytes } = await finish(body)
     const ms = Math.round(performance.now() - started)
     if (ms > SLOW_BUILD_MS) {
       fastify.log.warn({ cacheKey, ms, bytes }, 'slow response build')
     }
-  }
-
-  try {
-    if (request.raw.destroyed) {
-      return reply.serviceUnavailable(CLIENT_GONE)
-    }
-    const body = await produce()
-    if (request.raw.destroyed) {
-      return reply.serviceUnavailable(CLIENT_GONE)
-    }
-
-    if (!encoding) {
-      logIfSlow(0)
-      return body
-    }
-
-    const json = JSON.stringify(body)
-    const buffers = await fastify.responseCache.set(cacheKey, json)
-    logIfSlow(json.length)
-    return sendCompressed(reply, buffers[encoding], encoding)
+    return value
   } finally {
     release()
   }

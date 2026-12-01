@@ -93,6 +93,21 @@ describe('BuildGate', () => {
     expect(gate.queued).toBe(2)
   })
 
+  it('keeps a same-key waiter that cannot be superseded', async () => {
+    const gate = new BuildGate(1, 8)
+    const holder = await acquireSlot(gate)
+    const shared = gate.acquire('u1:/r', () => false)
+    const newer = gate.acquire('u1:/r')
+
+    expect(await pending(shared)).toBe(PENDING)
+    expect(await pending(newer)).toBe(PENDING)
+    expect(gate.queued).toBe(2)
+
+    holder()
+
+    expect(await pending(shared)).toMatchObject({ ok: true })
+  })
+
   it('does not supersede without a key', async () => {
     const gate = new BuildGate(1, 8)
     await gate.acquire()

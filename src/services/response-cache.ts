@@ -14,6 +14,12 @@ export interface CompressedBuffers {
   gzip: Buffer
 }
 
+export interface BuildState {
+  isShared: () => boolean
+}
+
+export type ResponseBuild = (state: BuildState) => Promise<CompressedBuffers>
+
 const DEFAULT_MAX_ENTRIES = 100
 const DEFAULT_MAX_SIZE = 200 * 1024 * 1024
 
@@ -32,7 +38,8 @@ function entrySize(buffers: CompressedBuffers): number {
 }
 
 export class ResponseCacheService {
-  private readonly cache: LRUCache<string, CompressedBuffers>
+  private readonly cache: LRUCache<string, CompressedBuffers, ResponseBuild>
+  private readonly inflight = new Map<string, { shared: boolean }>()
   private readonly log: FastifyBaseLogger
   private readonly generation: CacheGeneration
 
@@ -47,37 +54,30 @@ export class ResponseCacheService {
       max: options?.maxEntries ?? DEFAULT_MAX_ENTRIES,
       sizeCalculation: entrySize,
       maxSize: options?.maxSize ?? DEFAULT_MAX_SIZE,
+      ignoreFetchAbort: true,
+      fetchMethod: (key, _stale, { context }) => this.build(key, context),
       dispose: (_, key) => {
         this.log.debug({ key }, 'evicted entry')
       },
     })
   }
 
-  get(key: string, encoding: Encoding): Buffer | undefined {
-    const buffers = this.cache.get(key)
-    if (!buffers) {
-      this.log.debug({ key, encoding }, 'cache miss')
-      return undefined
-    }
-
-    this.log.debug({ key, encoding }, 'cache hit')
-    return buffers[encoding]
+  async fetch(key: string, build: ResponseBuild): Promise<CompressedBuffers> {
+    const entry = this.inflight.get(key)
+    if (entry) entry.shared = true
+    const buffers = await this.cache.fetch(key, { context: build })
+    if (!buffers) throw new Error(`response build for ${key} produced nothing`)
+    return buffers
   }
 
-  async set(key: string, json: string): Promise<CompressedBuffers> {
+  async compress(json: string): Promise<CompressedBuffers> {
     const [br, gz] = await Promise.all([
       brotliCompressAsync(json, {
         params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
       }),
       gzipAsync(json),
     ])
-    const buffers: CompressedBuffers = { br, gzip: gz }
-    this.cache.set(key, buffers)
-    this.log.debug(
-      { key, brBytes: br.byteLength, gzipBytes: gz.byteLength },
-      'cached compressed response',
-    )
-    return buffers
+    return { br, gzip: gz }
   }
 
   readGeneration(): Promise<number> {
@@ -104,5 +104,18 @@ export class ResponseCacheService {
 
   get size(): number {
     return this.cache.size
+  }
+
+  private async build(
+    key: string,
+    build: ResponseBuild,
+  ): Promise<CompressedBuffers> {
+    const entry = { shared: false }
+    this.inflight.set(key, entry)
+    try {
+      return await build({ isShared: () => entry.shared })
+    } finally {
+      if (this.inflight.get(key) === entry) this.inflight.delete(key)
+    }
   }
 }

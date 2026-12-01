@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import sensible from '@fastify/sensible'
 import { BuildGate } from '@services/build-gate.js'
 import { ResponseCacheService } from '@services/response-cache.js'
@@ -170,7 +171,7 @@ describe('sendCached under load', () => {
     const first = app.inject({ url: '/slow', headers: gzip })
     await waitForRunning(gate, 1)
 
-    const second = await app.inject({ url: '/slow', headers: gzip })
+    const second = await app.inject({ url: '/slow?other', headers: gzip })
 
     expect(second.statusCode).toBe(503)
     expect(second.headers['retry-after']).toBe('2')
@@ -274,5 +275,136 @@ describe('sendCached superseding queued builds', () => {
     expect((await a).statusCode).toBe(200)
     expect((await b).statusCode).toBe(200)
     expect((await c).statusCode).toBe(200)
+  })
+})
+
+describe('sendCached joining in-flight builds', () => {
+  let app: FastifyInstance
+  let gate: BuildGate
+  let produced: number
+  let fail: boolean
+  let finish: () => void
+  let held: Promise<void>
+
+  beforeAll(async () => {
+    gate = new BuildGate(1, 8)
+    app = Fastify({ logger: false })
+    app.decorate(
+      'responseCache',
+      new ResponseCacheService(app.log, {
+        read: async () => 1,
+        bump: async () => {},
+      }),
+    )
+    app.decorate('buildGate', gate)
+    await app.register(sensible)
+    app.addHook('preHandler', async (request) => {
+      const user = request.headers['x-user']
+      if (typeof user === 'string') {
+        request.user = { sub: user, identity_provider: 'test' }
+      }
+    })
+    app.get('/slow', (request, reply) =>
+      sendCached(app, request, reply, request.url, async () => {
+        produced += 1
+        await held
+        if (fail) throw new Error('build failed')
+        return { url: request.url }
+      }),
+    )
+    await app.ready()
+  })
+
+  beforeEach(() => {
+    produced = 0
+    fail = false
+    held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+  })
+
+  afterAll(async () => {
+    await app?.close()
+  })
+
+  function asUser(user: string) {
+    return { 'accept-encoding': 'gzip', 'x-user': user }
+  }
+
+  it('builds once for concurrent requests to the same URL', async () => {
+    const requests = ['u1', 'u2', 'u3'].map((user) =>
+      app.inject({ url: '/slow?same', headers: asUser(user) }),
+    )
+    await waitForRunning(gate, 1)
+    expect(gate.queued).toBe(0)
+
+    finish()
+    const responses = await Promise.all(requests)
+
+    expect(produced).toBe(1)
+    for (const res of responses) {
+      expect(res.statusCode).toBe(200)
+      expect(JSON.parse(gunzipSync(res.rawPayload).toString())).toEqual({
+        url: '/slow?same',
+      })
+    }
+  })
+
+  it('does not supersede a queued build another user has joined', async () => {
+    const holder = app.inject({ url: '/slow?holder', headers: asUser('u9') })
+    await waitForRunning(gate, 1)
+    const first = app.inject({ url: '/slow?k', headers: asUser('u1') })
+    await waitForQueued(gate, 1)
+    const joined = app.inject({ url: '/slow?k', headers: asUser('u2') })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const later = app.inject({ url: '/slow?other', headers: asUser('u1') })
+    await waitForQueued(gate, 2)
+
+    finish()
+
+    expect((await holder).statusCode).toBe(200)
+    expect((await first).statusCode).toBe(200)
+    expect((await joined).statusCode).toBe(200)
+    expect((await later).statusCode).toBe(200)
+  })
+
+  it('fails every joined request and caches nothing when the build throws', async () => {
+    fail = true
+    const first = app.inject({ url: '/slow?broken', headers: asUser('u1') })
+    await waitForRunning(gate, 1)
+    const joined = app.inject({ url: '/slow?broken', headers: asUser('u2') })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    finish()
+
+    expect((await first).statusCode).toBe(500)
+    expect((await joined).statusCode).toBe(500)
+    expect(produced).toBe(1)
+
+    fail = false
+    const retry = await app.inject({
+      url: '/slow?broken',
+      headers: asUser('u1'),
+    })
+    expect(retry.statusCode).toBe(200)
+    expect(produced).toBe(2)
+  })
+
+  it('answers a waiting request when the cache is cleared mid-build', async () => {
+    const first = app.inject({ url: '/slow?cleared', headers: asUser('u1') })
+    await waitForRunning(gate, 1)
+
+    app.responseCache.clear()
+    finish()
+
+    expect((await first).statusCode).toBe(200)
+    expect(produced).toBe(1)
+
+    const next = await app.inject({
+      url: '/slow?cleared',
+      headers: asUser('u1'),
+    })
+    expect(next.statusCode).toBe(200)
+    expect(produced).toBe(2)
   })
 })
