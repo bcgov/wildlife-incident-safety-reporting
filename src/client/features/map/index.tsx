@@ -1,7 +1,14 @@
 import bbox from '@turf/bbox'
-import { Loader2 } from 'lucide-react'
+import { TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { DensityLegend } from '@/components/density-legend'
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import {
   type ClusterPointHover,
   MapClusterLayer,
@@ -10,8 +17,10 @@ import {
   Map as MapView,
   useMap,
 } from '@/components/ui/map'
+import { Spinner } from '@/components/ui/spinner'
 import { useIncidents } from '@/hooks/use-incidents'
 import { useLkiSegments } from '@/hooks/use-lki-segments'
+import { useShowLoading } from '@/hooks/use-min-loading'
 import { speciesIcons } from '@/lib/species-icons'
 import { useIncidentLocateStore } from '@/stores/incident-locate-store'
 import { useSegmentLocateStore } from '@/stores/segment-locate-store'
@@ -27,6 +36,7 @@ import { RouteLayer } from './components/route-layer'
 import { RouteMarkers } from './components/route-markers'
 import { ZoomToLocation } from './components/zoom-to-location'
 import { useBcBasemapStyle } from './hooks/use-basemap-style'
+import { useRouteFilterSync } from './hooks/use-route-filter-sync'
 import { buildBasemapStyle } from './lib/bc-basemap-styles'
 import { SLOTS } from './lib/layer-slots'
 import { useLayerStore } from './store/layer-store'
@@ -141,13 +151,16 @@ function LocateIncident({
     const rafId = requestAnimationFrame(() => {
       if (cancelled) return
       map.resize()
+      // Ends any move in progress first, so its moveend cannot reach the new listener
+      map.stop()
+      // Reduced motion fires moveend synchronously inside flyTo
+      map.once('moveend', onMoveEnd)
       // Zoom to clusterMaxZoom - 1 so spiderfy activates on click
       map.flyTo({
         center: coordinates,
         zoom: CLUSTER_MAX_ZOOM - 1,
         duration: 1500,
       })
-      map.once('moveend', onMoveEnd)
     })
 
     return () => {
@@ -197,6 +210,9 @@ function LocateSegment() {
         return
       }
 
+      // Reduced motion fires moveend synchronously inside fitBounds
+      map.stop()
+      map.once('moveend', onMoveEnd)
       map.fitBounds(
         [
           [minLng, minLat],
@@ -204,7 +220,6 @@ function LocateSegment() {
         ],
         { padding: 80, duration: 1500 },
       )
-      map.once('moveend', onMoveEnd)
     })
 
     return () => {
@@ -218,14 +233,21 @@ function LocateSegment() {
 }
 
 export function Component() {
-  const { data: response } = useIncidents()
+  useRouteFilterSync()
+  const { data: response, isLoading: incidentsLoading } = useIncidents()
   const [selected, setSelected] = useState<SelectedIncident | null>(null)
   const [hovered, setHovered] =
     useState<ClusterPointHover<IncidentProperties> | null>(null)
   const basemap = useLayerStore((s) => s.basemap)
   const densityVisible = useLayerStore((s) => s.layers.density)
   const heatmapVisible = useLayerStore((s) => s.layers.heatmap)
-  const { data: bcStyle } = useBcBasemapStyle()
+  const {
+    data: bcStyle,
+    isPending: basemapPending,
+    isError: basemapFailed,
+    refetch: refetchBasemap,
+  } = useBcBasemapStyle()
+  const showBasemapLoading = useShowLoading(basemapPending)
 
   const incidents = response?.data
   const prevIncidentsRef = useRef(incidents)
@@ -258,7 +280,27 @@ export function Component() {
   if (!styles) {
     return (
       <div className="flex flex-1 items-center justify-center">
-        <Loader2 className="text-muted-foreground size-6 animate-spin" />
+        {showBasemapLoading && (
+          <Spinner className="text-muted-foreground size-6" />
+        )}
+        {basemapFailed && !showBasemapLoading && (
+          <Alert variant="destructive" className="max-w-sm">
+            <TriangleAlertIcon />
+            <AlertTitle>Basemap unavailable</AlertTitle>
+            <AlertDescription>
+              The map could not be loaded. Please try again.
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => refetchBasemap()}
+              >
+                Retry
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
       </div>
     )
   }
@@ -282,6 +324,17 @@ export function Component() {
         resetViewCenter={[-124.5, 54.5]}
         resetViewZoom={5}
       />
+      <div
+        role="status"
+        className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2"
+      >
+        {incidentsLoading && (
+          <div className="border-border bg-background text-muted-foreground flex h-8 items-center gap-2 rounded-md border px-3 text-xs shadow-sm">
+            <Spinner aria-hidden="true" className="size-3" />
+            Loading incidents...
+          </div>
+        )}
+      </div>
       <ZoomToLocation />
       <LayerControls position="top-right" />
       <DrawControls position="top-right" className="!top-12" />

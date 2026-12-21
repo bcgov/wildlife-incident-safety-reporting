@@ -35,7 +35,6 @@ interface RootCredenzaProps extends BaseProps {
 
 interface CredenzaProps extends BaseProps {
   className?: string
-  asChild?: true
 }
 
 function Credenza({ children, open, onOpenChange }: RootCredenzaProps) {

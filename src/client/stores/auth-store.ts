@@ -10,22 +10,26 @@ const SITEMINDER_BACKED_IDPS = [
   'bceidboth',
 ]
 
+const MIN_TOKEN_VALIDITY_SECONDS = 5
+
+type AuthStatus =
+  'initializing' | 'authenticated' | 'unauthenticated' | 'failed'
+
 type AuthState = {
-  initialized: boolean
-  authenticated: boolean
-  initialize: (authenticated: boolean) => void
+  status: AuthStatus
+  setStatus: (status: AuthStatus) => void
   login: (redirectUri?: string) => void
   logout: () => void
-  getToken: () => string | undefined
+  getToken: () => Promise<string | undefined>
+  handleTokenExpired: () => Promise<void>
 }
 
 export const useAuthStore = create<AuthState>()(
   devtools(
-    (set) => ({
-      initialized: false,
-      authenticated: false,
+    (set, get) => ({
+      status: 'initializing',
 
-      initialize: (authenticated) => set({ initialized: true, authenticated }),
+      setStatus: (status) => set({ status }),
 
       login: (redirectUri) => {
         keycloak.login({
@@ -53,7 +57,29 @@ export const useAuthStore = create<AuthState>()(
           `&returl=${encodeURIComponent(keycloakLogout)}`
       },
 
-      getToken: () => keycloak.token,
+      getToken: async () => {
+        if (!keycloak.refreshToken) return keycloak.token
+        try {
+          await keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS)
+        } catch (error) {
+          // keycloak-js drops the refresh token only when Keycloak rejects it, so one still held means a transient failure
+          if (keycloak.refreshToken && keycloak.isTokenExpired()) {
+            throw new Error(
+              'Could not refresh your session. Check your connection and try again.',
+              { cause: error },
+            )
+          }
+        }
+        return keycloak.token
+      },
+
+      handleTokenExpired: async () => {
+        try {
+          await keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS)
+        } catch {
+          if (!keycloak.refreshToken) get().login()
+        }
+      },
     }),
     { name: 'auth-store' },
   ),

@@ -1,5 +1,5 @@
 import type * as MapLibreGL from 'maplibre-gl'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapPopup, useMap } from '@/components/ui/map'
 import { useDensityData } from '@/hooks/use-density-data'
 import { useLkiSegments } from '@/hooks/use-lki-segments'
@@ -124,6 +124,13 @@ export function DensityLayer() {
   const densityMode = useLayerStore((s) => s.densityMode)
   const [selected, setSelected] = useState<SegmentTarget | null>(null)
   const [hovered, setHovered] = useState<SegmentTarget | null>(null)
+
+  const prevDataRef = useRef(data)
+  if (prevDataRef.current !== data) {
+    prevDataRef.current = data
+    setSelected(null)
+    setHovered(null)
+  }
 
   const geojson = useMemo(() => toGeoJSON(data, segments), [data, segments])
 

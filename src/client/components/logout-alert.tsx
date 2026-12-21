@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Credenza,
   CredenzaClose,
@@ -8,6 +8,7 @@ import {
   CredenzaHeader,
   CredenzaTitle,
 } from '@/components/ui/credenza'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 interface LogoutAlertProps {
@@ -29,8 +30,8 @@ export function LogoutAlert({ open, onOpenChange }: LogoutAlertProps) {
           </CredenzaDescription>
         </CredenzaHeader>
         <CredenzaFooter>
-          <CredenzaClose asChild>
-            <Button variant="outline">Cancel</Button>
+          <CredenzaClose className={cn(buttonVariants({ variant: 'outline' }))}>
+            Cancel
           </CredenzaClose>
           <Button variant="destructive" onClick={logout}>
             Confirm
