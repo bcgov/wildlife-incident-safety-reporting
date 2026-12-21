@@ -1,6 +1,6 @@
 import { TriangleAlertIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from 'recharts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   Card,
@@ -15,10 +15,12 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
+  ChartTooltipRow,
 } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MAX_YEARS_FOR_MONTHLY } from '../lib/aggregations'
 import type { TimeBucketRow } from '../types/chart-types'
+import { BarTotalLabel } from './bar-total-label'
 
 type SpeciesBarChartProps = {
   data: TimeBucketRow[]
@@ -38,13 +40,16 @@ export function SpeciesBarChart({
   toolbar,
 }: SpeciesBarChartProps) {
   const chartHeight = 'clamp(280px, 30vh, 450px)'
+  const lastSpeciesKey = speciesKeys.at(-1)
+  const totalsByLabel = new Map(data.map((row) => [row.label, row.total]))
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Incidents by Species</CardTitle>
         <CardDescription>
-          Top 9 species shown per bar, smaller counts grouped as Remaining
+          Animals counted per bar, top 9 species shown, the rest grouped as
+          Remaining
         </CardDescription>
         {toolbar && <CardAction>{toolbar}</CardAction>}
       </CardHeader>
@@ -78,7 +83,10 @@ export function SpeciesBarChart({
             className="w-full"
             style={{ height: chartHeight }}
           >
-            <BarChart data={data}>
+            <BarChart
+              data={data}
+              margin={{ top: 24, right: 5, bottom: 5, left: 5 }}
+            >
               <CartesianGrid vertical={false} />
               <XAxis
                 dataKey="label"
@@ -95,7 +103,21 @@ export function SpeciesBarChart({
                 width={50}
                 fontSize={12}
               />
-              <ChartTooltip content={<ChartTooltipContent hideLabel />} />
+              <ChartTooltip
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(label) => (
+                      <div className="grid gap-1.5">
+                        {label}
+                        <ChartTooltipRow
+                          label="Total"
+                          value={totalsByLabel.get(label)?.toLocaleString()}
+                        />
+                      </div>
+                    )}
+                  />
+                }
+              />
               {speciesKeys.map((species) => (
                 <Bar
                   key={species}
@@ -103,7 +125,11 @@ export function SpeciesBarChart({
                   stackId="species"
                   fill={config[species]?.color}
                   maxBarSize={80}
-                />
+                >
+                  {species === lastSpeciesKey && (
+                    <LabelList dataKey="total" content={BarTotalLabel} />
+                  )}
+                </Bar>
               ))}
             </BarChart>
           </ChartContainer>

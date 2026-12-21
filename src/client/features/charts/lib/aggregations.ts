@@ -1,4 +1,5 @@
 import type { ChartConfig } from '@/components/ui/chart'
+import type { DensityMode } from '@/features/map/store/layer-store'
 import type { components } from '@/types/api'
 import type {
   DensityKpiSummary,
@@ -11,11 +12,22 @@ import type {
 
 type Incident = components['schemas']['Incident']
 type DensitySegment = components['schemas']['DensitySegment']
+type Species = components['schemas']['Species']
 
 export const REMAINING_KEY = 'Remaining'
 export const MAX_YEARS_FOR_MONTHLY = 3
-const REMAINING_COLOR = '#94a3b8' // slate-400
+const FALLBACK_COLOR = '#94a3b8' // slate-400
 const MAX_SPECIES_PER_BAR = 9
+
+export function buildGroupColors(species: Species[]): Map<string, string> {
+  const colors = new Map<string, string>()
+  for (const s of [...species].sort((a, b) => a.id - b.id)) {
+    if (s.name === s.groupName || !colors.has(s.groupName)) {
+      colors.set(s.groupName, s.color)
+    }
+  }
+  return colors
+}
 
 export function summarize(incidents: Incident[]): KpiSummary {
   const counts = countBySpeciesGroup(incidents)
@@ -35,27 +47,18 @@ export function summarize(incidents: Incident[]): KpiSummary {
 }
 
 export function countBySpeciesGroup(incidents: Incident[]): SpeciesCount[] {
-  const groups = new Map<string, { color: string; count: number }>()
+  const groups = new Map<string, number>()
   let totalQuantity = 0
 
   for (const incident of incidents) {
     const key = incident.speciesGroupName
     totalQuantity += incident.quantity
-    const existing = groups.get(key)
-    if (existing) {
-      existing.count += incident.quantity
-    } else {
-      groups.set(key, {
-        color: incident.speciesColor,
-        count: incident.quantity,
-      })
-    }
+    groups.set(key, (groups.get(key) ?? 0) + incident.quantity)
   }
 
   return [...groups.entries()]
-    .map(([speciesGroupName, { color, count }]) => ({
+    .map(([speciesGroupName, count]) => ({
       speciesGroupName,
-      color,
       count,
       percentage: totalQuantity > 0 ? (count / totalQuantity) * 100 : 0,
     }))
@@ -155,11 +158,14 @@ function formatBucketLabel(key: string, bucket: TimeBucket): string {
   })
 }
 
-export function countBySeason(incidents: Incident[]): {
+export function countBySeason(
+  incidents: Incident[],
+  groupColors: Map<string, string>,
+): {
   rows: SeasonalHeatmapRow[]
   speciesKeys: string[]
 } {
-  const groups = new Map<string, { color: string; months: number[] }>()
+  const groups = new Map<string, number[]>()
 
   for (const incident of incidents) {
     if (!incident.accidentDate) continue
@@ -170,52 +176,49 @@ export function countBySeason(incidents: Incident[]): {
     if (monthIndex < 0 || monthIndex > 11) continue
 
     const key = incident.speciesGroupName
-    let group = groups.get(key)
-    if (!group) {
-      group = { color: incident.speciesColor, months: new Array(12).fill(0) }
-      groups.set(key, group)
+    let months = groups.get(key)
+    if (!months) {
+      months = new Array<number>(12).fill(0)
+      groups.set(key, months)
     }
-    group.months[monthIndex] += incident.quantity
+    months[monthIndex] += incident.quantity
   }
 
   const speciesKeys = [...groups.keys()].sort((a, b) => a.localeCompare(b))
 
-  const rows: SeasonalHeatmapRow[] = speciesKeys.map((name) => {
-    const group = groups.get(name)
-    return {
-      speciesGroupName: name,
-      color: group?.color ?? REMAINING_COLOR,
-      months: group?.months ?? new Array(12).fill(0),
-    }
-  })
+  const rows: SeasonalHeatmapRow[] = speciesKeys.map((name) => ({
+    speciesGroupName: name,
+    color: groupColors.get(name) ?? FALLBACK_COLOR,
+    months: groups.get(name) ?? new Array(12).fill(0),
+  }))
 
   return { rows, speciesKeys }
 }
 
 export function buildChartConfig(
-  incidents: Incident[],
   speciesKeys: string[],
+  groupColors: Map<string, string>,
 ): ChartConfig {
-  const colorMap = new Map<string, string>()
-  for (const incident of incidents) {
-    if (!colorMap.has(incident.speciesGroupName)) {
-      colorMap.set(incident.speciesGroupName, incident.speciesColor)
-    }
-  }
-
   const config: ChartConfig = {}
   for (const key of speciesKeys) {
-    if (key === REMAINING_KEY) {
-      config[key] = { label: REMAINING_KEY, color: REMAINING_COLOR }
-    } else {
-      config[key] = { label: key, color: colorMap.get(key) }
-    }
+    config[key] = { label: key, color: groupColors.get(key) ?? FALLBACK_COLOR }
   }
   return config
 }
 
+function segmentDensity(
+  segment: DensitySegment,
+  mode: DensityMode,
+): number | null {
+  if (mode === 'weighted') return segment.densityPerKm
+  const { segmentLengthKm, totalAnimals } = segment
+  if (!segmentLengthKm || segmentLengthKm <= 0) return null
+  return Math.round((totalAnimals / segmentLengthKm) * 100) / 100
+}
+
 export function summarizeDensity(
   segments: DensitySegment[],
+  mode: DensityMode,
 ): DensityKpiSummary {
   const withData = segments.filter((s) => s.totalAnimals > 0)
   const segmentsWithData = withData.length
@@ -225,11 +228,12 @@ export function summarizeDensity(
   let densityCount = 0
 
   for (const s of withData) {
-    if (s.densityPerKm != null) {
-      densitySum += s.densityPerKm
+    const density = segmentDensity(s, mode)
+    if (density != null) {
+      densitySum += density
       densityCount++
-      if (!highestSegment || s.densityPerKm > highestSegment.value) {
-        highestSegment = { name: s.segmentName, value: s.densityPerKm }
+      if (!highestSegment || density > highestSegment.value) {
+        highestSegment = { name: s.segmentName, value: density }
       }
     }
   }
