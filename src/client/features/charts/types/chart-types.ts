@@ -1,6 +1,5 @@
 export type SpeciesCount = {
   speciesGroupName: string
-  color: string
   count: number
   percentage: number
 }

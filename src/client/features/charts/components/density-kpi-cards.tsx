@@ -1,15 +1,22 @@
 import { MapPin, Ruler, TrendingUp } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { DensityMode } from '@/features/map/store/layer-store'
 import type { DensityKpiSummary } from '../types/chart-types'
 
 type DensityKpiCardsProps = {
   summary: DensityKpiSummary
+  densityMode: DensityMode
   isLoading: boolean
 }
 
-export function DensityKpiCards({ summary, isLoading }: DensityKpiCardsProps) {
+export function DensityKpiCards({
+  summary,
+  densityMode,
+  isLoading,
+}: DensityKpiCardsProps) {
   const { segmentsWithData, highestSegment, averageDensity } = summary
+  const unit = densityMode === 'weighted' ? 'weighted/km' : 'animals/km'
 
   return (
     <div className="grid gap-4 sm:grid-cols-3">
@@ -50,7 +57,7 @@ export function DensityKpiCards({ summary, isLoading }: DensityKpiCardsProps) {
                 {highestSegment.name}
               </p>
               <p className="text-muted-foreground text-sm">
-                {highestSegment.value.toFixed(1)} weighted/km
+                {highestSegment.value.toFixed(1)} {unit}
               </p>
             </div>
           ) : (
@@ -62,7 +69,7 @@ export function DensityKpiCards({ summary, isLoading }: DensityKpiCardsProps) {
       <Card size="sm">
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle>Avg Density/km</CardTitle>
+            <CardTitle>Avg Density ({unit})</CardTitle>
             <Ruler className="text-muted-foreground size-4" />
           </div>
         </CardHeader>

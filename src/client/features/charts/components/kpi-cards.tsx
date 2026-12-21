@@ -15,7 +15,7 @@ export function KpiCards({ summary, isLoading }: KpiCardsProps) {
       <Card size="sm">
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle>Total Incidents</CardTitle>
+            <CardTitle>Total Animals</CardTitle>
             <Activity className="text-muted-foreground size-4" />
           </div>
         </CardHeader>

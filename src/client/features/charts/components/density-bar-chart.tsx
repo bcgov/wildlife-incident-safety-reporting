@@ -151,7 +151,6 @@ export function DensityBarChart({
               <ChartTooltip
                 content={
                   <ChartTooltipContent
-                    hideLabel
                     formatter={(value) =>
                       `${Number(value).toFixed(1)} ${densityMode === 'weighted' ? 'weighted/km' : 'animals/km'}`
                     }
