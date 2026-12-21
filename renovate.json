@@ -58,6 +58,11 @@
       "rangeStrategy": "pin"
     },
     {
+      "description": "Pin bun-types to an exact version so lock file maintenance can't move the types past the runtime in .bun-version",
+      "matchPackageNames": ["bun-types"],
+      "rangeStrategy": "pin"
+    },
+    {
       "description": "Group Fastify ecosystem",
       "groupName": "Fastify ecosystem",
       "matchPackageNames": [
@@ -192,6 +197,12 @@
       "labels": ["dependencies", "major-update"],
       "minimumReleaseAge": "7 days",
       "prPriority": 10
+    },
+    {
+      "description": "Bun runtime updates share one release age and merge by hand, so the automerge rules can't land the types ahead of the runtime",
+      "matchPackageNames": ["oven/bun", "bun", "bun-types"],
+      "minimumReleaseAge": "3 days",
+      "automerge": false
     },
     {
       "description": "Auto-merge GitHub Actions minor/patch updates",
