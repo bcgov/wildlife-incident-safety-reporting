@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react'
+import { QueryError } from '@/components/query-error'
 import type { DensityMode } from '@/features/map/store/layer-store'
 import { useLayerStore } from '@/features/map/store/layer-store'
 import { useDensityData } from '@/hooks/use-density-data'
+import { useFilters } from '@/hooks/use-filters'
 import { useIncidents } from '@/hooks/use-incidents'
+import { useMinDuration } from '@/hooks/use-min-loading'
 import type { DataViewOption } from '@/stores/data-view-store'
 import { useDataViewStore } from '@/stores/data-view-store'
 import type { components } from '@/types/api'
@@ -17,6 +20,7 @@ import { SeasonalHeatmap } from './components/seasonal-heatmap'
 import { SpeciesBarChart } from './components/species-bar-chart'
 import {
   buildChartConfig,
+  buildGroupColors,
   countBySeason,
   countByTimeBucket,
   MAX_YEARS_FOR_MONTHLY,
@@ -27,10 +31,12 @@ import type { TimeBucket } from './types/chart-types'
 
 type Incident = components['schemas']['Incident']
 type DensitySegment = components['schemas']['DensitySegment']
+type Species = components['schemas']['Species']
 
 const EMPTY_BUCKET = { rows: [], speciesKeys: [] }
 const EMPTY_INCIDENTS: Incident[] = []
 const EMPTY_SEGMENTS: DensitySegment[] = []
+const EMPTY_SPECIES: Species[] = []
 
 const viewOptions: { id: DataViewOption; label: string }[] = [
   { id: 'incidents', label: 'Incidents' },
@@ -69,8 +75,11 @@ function IncidentsView({
   incidents: Incident[]
   isLoading: boolean
 }) {
-  const hasData = incidents.length > 0
   const [bucket, setBucket] = useState<TimeBucket>('year')
+
+  const { data: filters } = useFilters()
+  const species = filters?.species ?? EMPTY_SPECIES
+  const groupColors = useMemo(() => buildGroupColors(species), [species])
 
   const summary = useMemo(() => summarize(incidents), [incidents])
 
@@ -88,7 +97,10 @@ function IncidentsView({
     [incidents, monthlyAllowed],
   )
 
-  const bySeasonal = useMemo(() => countBySeason(incidents), [incidents])
+  const bySeasonal = useMemo(
+    () => countBySeason(incidents, groupColors),
+    [incidents, groupColors],
+  )
 
   const barDataByBucket = useMemo(
     () => ({ year: byYear, month: byMonth }),
@@ -108,19 +120,11 @@ function IncidentsView({
   }, [barDataByBucket, bySeasonal])
 
   const chartConfig = useMemo(
-    () => buildChartConfig(incidents, allSpeciesKeys),
-    [incidents, allSpeciesKeys],
+    () => buildChartConfig(allSpeciesKeys, groupColors),
+    [allSpeciesKeys, groupColors],
   )
 
   const monthlyUnavailable = bucket === 'month' && !monthlyAllowed
-
-  if (!hasData && !isLoading) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <p className="text-muted-foreground">Select filters to view data</p>
-      </div>
-    )
-  }
 
   const toolbar = (
     <ChartToolbar
@@ -170,19 +174,18 @@ function DensityView({
     null,
   )
 
-  const summary = useMemo(() => summarizeDensity(segments), [segments])
-
-  if (segments.length === 0 && !isLoading) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <p className="text-muted-foreground">No density data available</p>
-      </div>
-    )
-  }
+  const summary = useMemo(
+    () => summarizeDensity(segments, densityMode),
+    [segments, densityMode],
+  )
 
   return (
     <>
-      <DensityKpiCards summary={summary} isLoading={isLoading} />
+      <DensityKpiCards
+        summary={summary}
+        densityMode={densityMode}
+        isLoading={isLoading}
+      />
       <DensityBarChart
         segments={segments}
         densityMode={densityMode}
@@ -212,27 +215,42 @@ export function Component() {
   const densityMode = useLayerStore((s) => s.densityMode)
   const setDensityMode = useLayerStore((s) => s.setDensityMode)
 
-  const { data: incidentResponse, isLoading: incidentsLoading } = useIncidents({
-    enabled: dataView === 'incidents',
-  })
-  const incidents = incidentResponse?.data ?? EMPTY_INCIDENTS
+  const incidentsQuery = useIncidents({ enabled: dataView === 'incidents' })
+  const densityQuery = useDensityData({ enabled: dataView === 'density' })
+  const activeQuery = dataView === 'incidents' ? incidentsQuery : densityQuery
 
-  const { data: densityData, isLoading: densityLoading } = useDensityData({
-    enabled: dataView === 'density',
-  })
-  const segments = densityData ?? EMPTY_SEGMENTS
+  const isPending = activeQuery.isEnabled && activeQuery.isPending
+  const holdLoading = useMinDuration(isPending)
+  // The hold only starts after a paint, so the raw flag has to cover the first frame
+  const isLoading = isPending || holdLoading
 
   return (
     <div className="flex flex-1 flex-col gap-6 overflow-y-auto p-6">
       <ViewSwitcher />
-      {dataView === 'incidents' ? (
-        <IncidentsView incidents={incidents} isLoading={incidentsLoading} />
+      {!activeQuery.isEnabled ? (
+        <div className="flex flex-1 items-center justify-center">
+          <p className="text-muted-foreground">Select filters to view data</p>
+        </div>
+      ) : activeQuery.isLoadingError ? (
+        <QueryError
+          title={
+            dataView === 'incidents'
+              ? 'Failed to load incidents'
+              : 'Failed to load density data'
+          }
+          onRetry={() => activeQuery.refetch()}
+        />
+      ) : dataView === 'incidents' ? (
+        <IncidentsView
+          incidents={incidentsQuery.data?.data ?? EMPTY_INCIDENTS}
+          isLoading={isLoading}
+        />
       ) : (
         <DensityView
-          segments={segments}
+          segments={densityQuery.data ?? EMPTY_SEGMENTS}
           densityMode={densityMode}
           onDensityModeChange={setDensityMode}
-          isLoading={densityLoading}
+          isLoading={isLoading}
         />
       )}
     </div>
