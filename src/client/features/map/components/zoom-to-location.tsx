@@ -39,9 +39,14 @@ export function ZoomToLocation() {
   const [iframeLoaded, setIframeLoaded] = useState(false)
   const [loading, setLoading] = useState(false)
   const cachedUrlRef = useRef<string | null>(null)
+  const requestIdRef = useRef(0)
 
   useEffect(() => {
-    if (!map || !location) return
+    if (!location) {
+      prevLocationRef.current = null
+      return
+    }
+    if (!map) return
     if (
       prevLocationRef.current?.longitude === location.longitude &&
       prevLocationRef.current?.latitude === location.latitude
@@ -50,6 +55,8 @@ export function ZoomToLocation() {
     }
     prevLocationRef.current = location
 
+    requestIdRef.current += 1
+    setLoading(false)
     setView('details')
     cachedUrlRef.current = null
     setEmbedUrl(null)
@@ -77,6 +84,8 @@ export function ZoomToLocation() {
       return
     }
 
+    requestIdRef.current += 1
+    const requestId = requestIdRef.current
     setLoading(true)
     setIframeLoaded(false)
     const url = await getStreetViewUrl(
@@ -84,6 +93,7 @@ export function ZoomToLocation() {
       location.longitude,
       GOOGLE_MAPS_API_KEY,
     )
+    if (requestId !== requestIdRef.current) return
     cachedUrlRef.current = url
     setEmbedUrl(url)
     setLoading(false)

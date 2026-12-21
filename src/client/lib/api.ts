@@ -6,8 +6,8 @@ import type { paths } from '@/types/api'
 export const apiFetch = createFetchClient<paths>()
 
 apiFetch.use({
-  onRequest({ request }) {
-    const token = useAuthStore.getState().getToken()
+  async onRequest({ request }) {
+    const token = await useAuthStore.getState().getToken()
     if (token) {
       request.headers.set('Authorization', `Bearer ${token}`)
     }

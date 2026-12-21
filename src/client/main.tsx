@@ -1,5 +1,4 @@
 import './styles/globals.css'
-import './styles/fonts.css'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createRoot } from 'react-dom/client'
 import { RouterProvider } from 'react-router-dom'
@@ -28,11 +27,7 @@ if (rootElement === null) throw new Error('Root element not found')
 const root = createRoot(rootElement)
 root.render(<App />)
 
-keycloak.onTokenExpired = () => {
-  keycloak.updateToken(5).catch(() => {
-    keycloak.login({ redirectUri: window.location.origin })
-  })
-}
+keycloak.onTokenExpired = () => useAuthStore.getState().handleTokenExpired()
 
 const isProd = import.meta.env.PROD
 
@@ -45,5 +40,12 @@ keycloak
       ? `${window.location.origin}/silent-check-sso.html`
       : undefined,
   })
-  .then((authenticated) => useAuthStore.getState().initialize(authenticated))
-  .catch(() => useAuthStore.getState().initialize(false))
+  .then((authenticated) =>
+    useAuthStore
+      .getState()
+      .setStatus(authenticated ? 'authenticated' : 'unauthenticated'),
+  )
+  .catch((error) => {
+    console.error('[auth] sign in failed', error)
+    useAuthStore.getState().setStatus('failed')
+  })
