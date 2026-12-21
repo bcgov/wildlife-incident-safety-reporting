@@ -5,7 +5,12 @@ import { ResponseCacheService } from '@services/response-cache.js'
 import { sendCached } from '@utils/send-compressed.js'
 import type { FastifyInstance } from 'fastify'
 import Fastify from 'fastify'
+import {
+  createSerializerCompiler,
+  validatorCompiler,
+} from 'fastify-zod-openapi'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 
 const FIRST_ETAG = '"g1-gzip"'
 
@@ -405,6 +410,91 @@ describe('sendCached joining in-flight builds', () => {
       headers: asUser('u1'),
     })
     expect(next.statusCode).toBe(200)
+    expect(produced).toBe(2)
+  })
+})
+
+describe('sendCached with a response schema', () => {
+  let app: FastifyInstance
+  let produced: number
+
+  const ThingSchema = z.object({ hello: z.string(), n: z.number() })
+
+  beforeAll(async () => {
+    produced = 0
+    app = Fastify({ logger: false })
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(
+      createSerializerCompiler({ stringify: JSON.stringify }),
+    )
+    app.decorate(
+      'responseCache',
+      new ResponseCacheService(app.log, {
+        read: async () => 1,
+        bump: async () => {},
+      }),
+    )
+    app.decorate('buildGate', new BuildGate())
+    await app.register(sensible)
+    app.get(
+      '/extra',
+      { schema: { response: { 200: ThingSchema } } },
+      (request, reply) =>
+        sendCached(app, request, reply, request.url, async () => ({
+          hello: 'world',
+          n: 1,
+          secret: 'leak',
+        })),
+    )
+    app.get(
+      '/invalid',
+      { schema: { response: { 200: ThingSchema } } },
+      async (request, reply) => {
+        try {
+          return await sendCached(
+            app,
+            request,
+            reply,
+            request.url,
+            async () => {
+              produced += 1
+              return { hello: 'world', n: 'one' }
+            },
+          )
+        } catch {
+          return reply.internalServerError('Failed to build thing')
+        }
+      },
+    )
+    await app.ready()
+  })
+
+  afterAll(async () => {
+    await app?.close()
+  })
+
+  const gzip = { 'accept-encoding': 'gzip' }
+
+  it('strips fields outside the schema before caching', async () => {
+    const encoded = await app.inject({ url: '/extra', headers: gzip })
+    const plain = await app.inject({
+      url: '/extra',
+      headers: { 'accept-encoding': 'identity' },
+    })
+
+    expect(encoded.statusCode).toBe(200)
+    const cached = gunzipSync(encoded.rawPayload).toString()
+    expect(cached).not.toContain('secret')
+    expect(cached).toBe(plain.payload)
+  })
+
+  it('fails with 500 and caches nothing when the body violates the schema', async () => {
+    const first = await app.inject({ url: '/invalid', headers: gzip })
+    expect(first.statusCode).toBe(500)
+    expect(produced).toBe(1)
+
+    const second = await app.inject({ url: '/invalid', headers: gzip })
+    expect(second.statusCode).toBe(500)
     expect(produced).toBe(2)
   })
 })

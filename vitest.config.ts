@@ -18,7 +18,11 @@ export default defineConfig({
       exclude: ['src/client/**', '**/*.test.ts', '**/*.spec.ts'],
     },
     globalSetup: './test/setup/global-setup.ts',
-    setupFiles: ['./test/setup/bun-compat.ts', './test/setup/msw-setup.ts'],
+    setupFiles: [
+      './test/setup/zod-compile.ts',
+      './test/setup/bun-compat.ts',
+      './test/setup/msw-setup.ts',
+    ],
     testTimeout: 10000,
     hookTimeout: 10000,
     fsModuleCache: true,
