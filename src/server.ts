@@ -1,3 +1,5 @@
+// must load before any module that builds a schema
+import 'zod/compile'
 import { isConnectionError } from '@utils/db-errors.js'
 import { createLoggerConfig, isValidLogLevel } from '@utils/logger.js'
 import closeWithGrace from 'close-with-grace'

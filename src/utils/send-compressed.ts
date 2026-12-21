@@ -76,7 +76,10 @@ export async function sendCached<T>(
         state.isShared,
         produce,
         async (body) => {
-          const json = JSON.stringify(body)
+          const json = reply.serialize(body)
+          if (typeof json !== 'string') {
+            throw new TypeError('response serializer must return a string')
+          }
           const value = await fastify.responseCache.compress(json)
           return { value, bytes: json.length }
         },
